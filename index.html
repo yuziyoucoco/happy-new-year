@@ -1,0 +1,506 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>2026新年顺意 - 极速流畅版</title>
+    <style>
+        body {
+            /* --- 背景图设置 --- */
+            /* 请确保您的 background.png 放在同级目录下 */
+            background-image: url('background.png');
+            
+            background-size: cover; 
+            background-position: center;
+            background-repeat: no-repeat;
+            background-attachment: fixed;
+            
+            margin: 0;
+            padding: 0;
+            overflow: hidden;
+            width: 100vw;
+            /* 兼容 iOS 底部/顶部栏 */
+            height: 100vh;
+            height: 100dvh; 
+            
+            background-color: #000;
+            touch-action: none;
+            -webkit-user-select: none;
+            user-select: none; 
+            -webkit-tap-highlight-color: transparent;
+        }
+        
+        canvas {
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+            /* 必须透明，否则挡住背景 */
+            background: transparent;
+        }
+        
+        #new-year-title {
+            position: absolute;
+            top: calc(10% + env(safe-area-inset-top)); 
+            width: 100%;
+            text-align: center;
+            font-size: 2.2em;
+            font-weight: bold;
+            font-family: 'Microsoft YaHei', sans-serif;
+            color: #ffffff; 
+            text-shadow: 0 0 5px rgba(0,0,0,0.5); /* 减少阴影计算 */
+            pointer-events: none;
+            z-index: 5;
+            letter-spacing: 2px;
+        }
+
+        #controls {
+            position: absolute;
+            width: 100%;
+            pointer-events: none;
+            z-index: 10;
+            display: flex;
+            justify-content: center; 
+            padding: 0;
+            opacity: 0;
+            transition: opacity 1s;
+            bottom: calc(20px + env(safe-area-inset-bottom)); 
+        }
+
+        .hud-container {
+            background: rgba(0, 0, 0, 0.5); 
+            padding: 8px 5px; 
+            border-radius: 12px;
+            pointer-events: auto;
+            border: 1px solid rgba(255, 255, 255, 0.15);
+            display: flex;
+            flex-wrap: nowrap; 
+            overflow-x: auto; 
+            justify-content: flex-start; 
+            max-width: 95%;
+            /* 移除高斯模糊 backdrop-filter，这在低端手机上极耗性能 */
+            -webkit-overflow-scrolling: touch; 
+            scrollbar-width: none; 
+        }
+        .hud-container::-webkit-scrollbar { display: none; }
+
+        .btn {
+            background: rgba(255, 255, 255, 0.1);
+            color: #fff;
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            padding: 8px 15px; 
+            margin: 0 3px; 
+            border-radius: 6px;
+            font-size: 14px; 
+            font-weight: bold;
+            outline: none;
+            flex: 0 0 auto; 
+            white-space: nowrap; 
+        }
+        .btn:active {
+            background: rgba(255, 255, 255, 0.4);
+        }
+        
+        #start-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.9);
+            z-index: 999;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            color: white;
+            text-align: center;
+            font-family: sans-serif;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="new-year-title">新年快乐  马到成功！</div>
+
+    <div id="start-overlay" onclick="startExperience()">
+        <h1 style="font-size: 2em; margin-bottom: 20px;">🎆 2026 新年庆典</h1>
+        <p style="color: #aaa; font-size: 1.1em;">点击屏幕 · 开启流畅体验</p>
+    </div>
+
+    <div id="controls">
+        <div class="hud-container">
+            <button class="btn" onclick="startShow('fan')">🌟 五福临门</button>
+            <button class="btn" onclick="startShow('rapid')">🚀 步步高升</button>
+            <button class="btn" onclick="startShow('cross')">⚔️ 双龙戏珠</button>
+            <button class="btn" onclick="startShow('waterfall')">🌊 金玉满堂</button>
+            <button class="btn" onclick="startShow('finale')">🎆 恭喜发财</button>
+        </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <audio id="src-bgm" loop preload="auto"><source src="bgm.mp3" type="audio/mpeg"></audio>
+    <audio id="src-launch" preload="auto"><source src="launch.mp3" type="audio/mpeg"></audio>
+    <audio id="src-boom" preload="auto"><source src="boom.mp3" type="audio/mpeg"></audio>
+
+<script>
+    // --- 1. 极限性能配置 ---
+    const isMobile = window.innerWidth < 768;
+    
+    // 如果是手机，降低渲染分辨率 (0.8倍屏宽)，这是解决卡顿的核武器
+    // 电脑端保持 1.0
+    const renderScale = isMobile ? 0.8 : 1.0; 
+
+    const config = {
+        // 粒子数再次减半，保证老手机也能跑 60fps
+        particleCount: isMobile ? 25 : 80, 
+        waterfallCount: isMobile ? 40 : 150,
+        finaleCount: isMobile ? 60 : 200,
+        // 拖尾缩短，减少 Canvas 绘图压力
+        trailLength: isMobile ? 2 : 4, 
+        // 自动发射间隔加长
+        launchInterval: isMobile ? 350 : 200, 
+        bgmVolume: 0.6
+    };
+
+    // --- 2. 极简音频系统 (解决断断续续) ---
+    // 核心逻辑：使用极小的音频池，超出限制直接丢弃，保护 CPU
+    const audioCtx = {
+        started: false,
+        bgm: document.getElementById('src-bgm'),
+        launchPool: [],
+        explodePool: [],
+        // 手机端：同时只能有 2 个发射声，4 个爆炸声
+        // 超过这个数量的声音如果不丢弃，就会导致严重的音频卡顿
+        launchLimit: isMobile ? 2 : 5, 
+        explodeLimit: isMobile ? 4 : 10, 
+        launchIdx: 0,
+        explodeIdx: 0
+    };
+
+    function initAudioSystem() {
+        const launchNode = document.getElementById('src-launch');
+        const explodeNode = document.getElementById('src-boom'); // 修正ID对应
+
+        // 预加载发射音效
+        for (let i = 0; i < audioCtx.launchLimit; i++) {
+            let a = launchNode.cloneNode(true);
+            a.volume = 0.2; // 发射声小一点
+            audioCtx.launchPool.push(a);
+        }
+        // 预加载爆炸音效
+        for (let i = 0; i < audioCtx.explodeLimit; i++) {
+            let a = explodeNode.cloneNode(true);
+            a.volume = 0.5;
+            audioCtx.explodePool.push(a);
+        }
+        audioCtx.bgm.volume = config.bgmVolume;
+    }
+
+    function playPoolSound(type) {
+        if (!audioCtx.started) return;
+        let pool, idx, limit;
+        
+        if (type === 'launch') {
+            pool = audioCtx.launchPool;
+            idx = audioCtx.launchIdx;
+            limit = audioCtx.launchLimit;
+            // 更新指针
+            audioCtx.launchIdx = (audioCtx.launchIdx + 1) % limit;
+        } else {
+            pool = audioCtx.explodePool;
+            idx = audioCtx.explodeIdx;
+            limit = audioCtx.explodeLimit;
+            // 更新指针
+            audioCtx.explodeIdx = (audioCtx.explodeIdx + 1) % limit;
+        }
+
+        const player = pool[idx];
+        
+        // 【关键优化】
+        // 如果这个声音还没播完，而在手机上，我们选择“丢弃”这次播放请求
+        // 而不是强制打断它，这样声音会更连贯，不会有“滋滋”的电流声
+        if (!player.paused && player.currentTime > 0 && isMobile) {
+            // 只有当声音快播完时(比如 > 0.5秒)才允许打断，否则丢弃
+            if(player.currentTime < 0.2) return; 
+        }
+
+        player.currentTime = 0;
+        player.play().catch(() => {});
+    }
+
+    function startExperience() {
+        if (!audioCtx.started) {
+            initAudioSystem();
+            document.getElementById('start-overlay').style.display = 'none';
+            document.getElementById('controls').style.opacity = '1';
+            
+            // 启动 BGM
+            audioCtx.bgm.play().catch(e => console.log("BGM play failed", e));
+            
+            // BGM 守护 (每2秒检查一次)
+            setInterval(() => {
+                if (audioCtx.started && audioCtx.bgm.paused) {
+                    audioCtx.bgm.play().catch(() => {});
+                }
+            }, 2000);
+
+            audioCtx.started = true;
+            loop(); 
+        }
+    }
+
+    // --- 3. 渲染循环 ---
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    let cw, ch;
+
+    // 屏幕适配函数
+    function resizeCanvas() {
+        // 获取真实的物理像素宽
+        cw = window.innerWidth;
+        ch = window.innerHeight;
+        
+        // 【性能核心】降低 Canvas 内部分辨率
+        // 比如屏幕宽 400，canvas 设为 320，CSS 拉伸回 400
+        // 像素减少了 36%，性能提升巨大
+        canvas.width = cw * renderScale;
+        canvas.height = ch * renderScale;
+        
+        // 缩放绘图上下文，保证坐标系逻辑不变
+        ctx.scale(renderScale, renderScale);
+    }
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    const fireworks = [];
+    const particles = [];
+    let hue = 120;
+    let limiterTotal = isMobile ? 12 : 5; // 限制点击频率
+    let limiterTick = 0;
+    let timerTotal = config.launchInterval; 
+    let timerTick = 0;
+    let mousedown = false;
+    let mx, my;
+
+    function random(min, max) { return Math.random() * (max - min) + min; }
+    function calculateDistance(p1x, p1y, p2x, p2y) { 
+        let a = p1x - p2x;
+        let b = p1y - p2y;
+        return Math.sqrt(a*a + b*b);
+    }
+
+    class Firework {
+        constructor(sx, sy, tx, ty, specialType = null) {
+            this.x = sx; this.y = sy; this.sx = sx; this.sy = sy;
+            this.tx = tx; this.ty = ty;
+            this.distanceToTarget = calculateDistance(sx, sy, tx, ty);
+            this.distanceTraveled = 0;
+            this.coordinates = [];
+            this.coordinateCount = config.trailLength;
+            while(this.coordinateCount--) { this.coordinates.push([this.x, this.y]); }
+            this.angle = Math.atan2(ty - sy, tx - sx);
+            this.speed = 1.3; 
+            this.acceleration = 1.04; // 加速度稍大，让它飞快点，减少存在时间
+            this.brightness = random(50, 70); 
+            this.targetRadius = 1;
+            this.specialType = specialType;
+            playPoolSound('launch');
+        }
+        update(index) {
+            this.coordinates.pop();
+            this.coordinates.unshift([this.x, this.y]);
+            
+            this.speed *= this.acceleration;
+            let vx = Math.cos(this.angle) * this.speed;
+            let vy = Math.sin(this.angle) * this.speed;
+            this.distanceTraveled = calculateDistance(this.sx, this.sy, this.x + vx, this.y + vy);
+            
+            if(this.distanceTraveled >= this.distanceToTarget) {
+                playPoolSound('explode');
+                createParticles(this.tx, this.ty, this.specialType);
+                fireworks.splice(index, 1);
+            } else { 
+                this.x += vx; 
+                this.y += vy; 
+            }
+        }
+        draw() {
+            ctx.beginPath();
+            ctx.moveTo(this.coordinates[this.coordinates.length - 1][0], this.coordinates[this.coordinates.length - 1][1]);
+            ctx.lineTo(this.x, this.y);
+            let trailHue = hue;
+            if(this.specialType === 'waterfall') trailHue = 45; 
+            ctx.strokeStyle = 'hsl(' + trailHue + ', 100%, ' + this.brightness + '%)';
+            ctx.stroke();
+        }
+    }
+
+    class Particle {
+        constructor(x, y, type) {
+            this.x = x; this.y = y; this.type = type;
+            this.coordinates = [];
+            let trailCount = isMobile ? 2 : 4; // 极短拖尾
+            this.coordinateCount = trailCount;
+            while(this.coordinateCount--) { this.coordinates.push([this.x, this.y]); }
+            this.angle = random(0, Math.PI * 2);
+            this.speed = random(1, 12); 
+            this.friction = 0.94; // 摩擦力大一点，消失得快
+            this.gravity = 1; 
+            this.hue = random(hue - 20, hue + 20);
+            this.brightness = random(50, 80); 
+            this.alpha = 1;
+            this.decay = random(0.015, 0.03); // 衰减非常快，迅速消失
+            
+            if (type === 'waterfall') {
+                this.hue = random(40, 50); 
+                this.gravity = 1.5; 
+                this.decay = random(0.01, 0.02);
+            }
+            if (type === 'finale') {
+                 this.hue = random(0, 360); 
+                 this.speed = random(5, 18); 
+                 this.decay = random(0.01, 0.02); 
+            }
+        }
+        update(index) {
+            this.coordinates.pop();
+            this.coordinates.unshift([this.x, this.y]);
+            this.speed *= this.friction;
+            this.x += Math.cos(this.angle) * this.speed;
+            this.y += Math.sin(this.angle) * this.speed + this.gravity;
+            this.alpha -= this.decay;
+            
+            if(this.alpha <= this.decay) { 
+                particles.splice(index, 1); 
+            }
+        }
+        draw() {
+            ctx.beginPath();
+            ctx.moveTo(this.coordinates[this.coordinates.length - 1][0], this.coordinates[this.coordinates.length - 1][1]);
+            ctx.lineTo(this.x, this.y);
+            // 移动端线条细一点
+            ctx.lineWidth = 1;
+            ctx.strokeStyle = 'hsla(' + this.hue + ', 100%, ' + this.brightness + '%, ' + this.alpha + ')';
+            ctx.stroke();
+        }
+    }
+
+    function createParticles(x, y, type) {
+        let particleCount = config.particleCount;
+        if(type === 'waterfall') particleCount = config.waterfallCount;
+        if(type === 'finale') particleCount = config.finaleCount;
+        while(particleCount--) { particles.push(new Particle(x, y, type)); }
+    }
+
+    function loop() {
+        if(!audioCtx.started) return; 
+        requestAnimationFrame(loop);
+        
+        // 拖尾效果：使用更不透明的遮罩，减少重绘负担
+        ctx.globalCompositeOperation = 'destination-out';
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.3)'; 
+        // 这里必须使用真实尺寸清除，否则会有残留
+        ctx.fillRect(0, 0, cw / renderScale, ch / renderScale); // 修正坐标系缩放带来的影响
+        
+        ctx.globalCompositeOperation = 'lighter'; 
+        
+        let i = fireworks.length;
+        while(i--) { fireworks[i].draw(); fireworks[i].update(i); }
+        let j = particles.length;
+        while(j--) { particles[j].draw(); particles[j].update(j); }
+        
+        // 自动发射
+        if(timerTick >= timerTotal) {
+            if(!mousedown) {
+                // 确保烟花在屏幕内部生成
+                let rangeX = random(cw * 0.2 / renderScale, cw * 0.8 / renderScale);
+                fireworks.push(new Firework(
+                    cw / 2 / renderScale, 
+                    ch / renderScale, 
+                    rangeX, 
+                    random(ch * 0.1 / renderScale, ch * 0.5 / renderScale)
+                ));
+                timerTick = 0;
+            }
+        } else { timerTick++; }
+        
+        // 点击发射
+        if(limiterTick >= limiterTotal) {
+            if(mousedown) {
+                fireworks.push(new Firework(cw / 2 / renderScale, ch / renderScale, mx, my));
+                limiterTick = 0;
+            }
+        } else { limiterTick++; }
+        hue += 0.5;
+    }
+
+    function startShow(type) {
+        if(!audioCtx.started) return;
+        timerTick = 0; 
+        let multiplier = isMobile ? 0.5 : 1;
+        // 坐标需要除以 scale，因为 context 被缩放了
+        let w = cw / renderScale;
+        let h = ch / renderScale;
+
+        if (type === 'fan') {
+            let count = 5; let spacing = w / (count + 1);
+            for (let i = 1; i <= count; i++) { setTimeout(() => { fireworks.push(new Firework(w/2, h, spacing * i, h * 0.3)); }, i * 150); }
+        } 
+        else if (type === 'rapid') {
+            let count = Math.floor(8 * multiplier);
+            for (let i = 0; i < count; i++) { setTimeout(() => { fireworks.push(new Firework(random(w*0.2, w*0.8), h, random(w*0.1, w*0.9), random(h*0.1, h*0.7))); }, i * 200); }
+        }
+        else if (type === 'cross') {
+             fireworks.push(new Firework(0, h, w * 0.8, h * 0.3)); 
+             fireworks.push(new Firework(w, h, w * 0.2, h * 0.3)); 
+             setTimeout(() => { fireworks.push(new Firework(w/2, h, w/2, h * 0.2, 'finale')); }, 1000); 
+        }
+        else if (type === 'waterfall') {
+            fireworks.push(new Firework(w/2, h, w/2, h * 0.2, 'waterfall'));
+            setTimeout(() => fireworks.push(new Firework(w/3, h, w/3, h * 0.3, 'waterfall')), 600);
+            setTimeout(() => fireworks.push(new Firework(w/1.5, h, w/1.5, h * 0.3, 'waterfall')), 1200);
+        }
+        else if (type === 'finale') {
+            fireworks.push(new Firework(w/2, h, w/2, h*0.2, 'finale'));
+            setTimeout(() => {
+                fireworks.push(new Firework(w*0.2, h, w*0.2, h*0.3, 'finale'));
+                fireworks.push(new Firework(w*0.8, h, w*0.8, h*0.3, 'finale'));
+            }, 400);
+            setTimeout(() => {
+                 fireworks.push(new Firework(w*0.35, h, w*0.35, h*0.15, 'finale'));
+                 fireworks.push(new Firework(w*0.65, h, w*0.65, h*0.15, 'finale'));
+            }, 800);
+        }
+    }
+
+    // 交互坐标修正：因为 Canvas 缩放了，鼠标/触摸坐标也需要转换
+    canvas.addEventListener('mousedown', (e) => { e.preventDefault(); mousedown = true; updateCoords(e.clientX, e.clientY); });
+    canvas.addEventListener('mouseup', (e) => { e.preventDefault(); mousedown = false; });
+    canvas.addEventListener('mousemove', (e) => { updateCoords(e.clientX, e.clientY); });
+    
+    canvas.addEventListener('touchstart', (e) => { 
+        if(e.target.className === 'btn') return; 
+        e.preventDefault(); mousedown = true; 
+        updateCoords(e.touches[0].pageX, e.touches[0].pageY); 
+    }, { passive: false });
+    
+    canvas.addEventListener('touchmove', (e) => { 
+        e.preventDefault(); 
+        updateCoords(e.touches[0].pageX, e.touches[0].pageY); 
+    }, { passive: false });
+    
+    canvas.addEventListener('touchend', (e) => { e.preventDefault(); mousedown = false; }, { passive: false });
+
+    function updateCoords(x, y) {
+        mx = x / renderScale;
+        my = y / renderScale;
+    }
+
+</script>
+</body>
+</html>
